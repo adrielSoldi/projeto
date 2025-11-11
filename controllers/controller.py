@@ -1,51 +1,99 @@
-from tkinter import Tk, filedialog, messagebox
-from models.model import Model
-from views.view import View
+# controllers/controller.py
+import os
+from tkinter import filedialog, messagebox
+import numpy as np
+import cv2
 
-class Controller:
-    def __init__(self):
-        self.root = Tk()
-        self.root.title("PDI Studio - Sistema Interativo de Processamento de Imagens")
-        self.root.geometry("1600x900")
+from models.color_model import ColorModel
+from models.histogram_model import HistogramModel
+from models.threshold_model import ThresholdModel
 
-        # Model
-        self.model = Model()
+class AppController:
+    def __init__(self, model, view):
+        self.model = model
+        self.view = view
 
-        # View
-        self.view = View(self.root, controller=self)
+        # liga eventos da view ao controller
+        self.view.set_controller(self)
+        self.color_model = ColorModel()
+        self.hist_model = HistogramModel()
+        self.thresh_model = ThresholdModel()
 
-    # ========== Métodos principais ==========
-    def run(self):
-        self.root.mainloop()
-
+    # ---------- Métodos Principais ----------
     def open_image(self):
-        path = filedialog.askopenfilename(
-            title="Selecione uma imagem",
-            filetypes=[("Arquivos de imagem", "*.png;*.jpg;*.jpeg;*.bmp")]
-        )
-        if path:
-            image = self.model.load_image(path)
-            self.view.display_image(image)
-            self.view.log_action(f"Imagem carregada: {path}")
+        path = filedialog.askopenfilename(filetypes=[("Images","*.png;*.jpg;*.bmp;*.jpeg;*.tif;*.tiff"),("All","*.*")])
+        if not path:
+            return
+        try:
+            self.model.load_image(path)
+            self.view.update_images(*self.model.get_display_images())
+            self.view.update_history(self.model.history)
+            self.view.update_histograms(self.hist_model.compute_histograms(self.model.processed), self.hist_model.compute_histograms(self.model.original))
+        except Exception as e:
+            messagebox.showerror("Erro", str(e))
 
     def save_image(self):
-        if self.model.image is None:
-            messagebox.showwarning("Aviso", "Nenhuma imagem carregada.")
+        path = filedialog.asksaveasfilename(defaultextension=".png",filetypes=[("PNG","*.png"),("JPG","*.jpg"),("BMP","*.bmp")])
+        if not path:
             return
-        path = filedialog.asksaveasfilename(
-            defaultextension=".png",
-            filetypes=[("PNG", "*.png"), ("JPEG", "*.jpg"), ("BMP", "*.bmp")]
-        )
-        if path:
+        try:
             self.model.save_image(path)
-            self.view.log_action(f"Imagem salva em: {path}")
+            self.view.update_history(self.model.history)
+        except Exception as e:
+            messagebox.showerror("Erro ao salvar", str(e))
 
-    def apply_gray(self):
-        result = self.model.convert_to_gray()
-        self.view.display_image(result)
-        self.view.log_action("Conversão para tons de cinza aplicada.")
+    def reset_image(self):
+        self.model.reset()
+        self.view.control_panel.reset_sliders()  # adicionaremos este método no painel
+        self.view.update_images(*self.model.get_display_images())
+        self.view.update_history(self.model.history)
+        self.view.update_histograms(
+            self.hist_model.compute_histograms(self.model.processed),
+            self.hist_model.compute_histograms(self.model.original)
+        )
 
-    def apply_equalization(self):
-        result = self.model.equalize_histogram()
-        self.view.display_image(result)
-        self.view.log_action("Equalização de histograma aplicada.")
+    # ---------- Transformações ----------
+    def apply_brightness_contrast(self, brightness, contrast):
+        self.model.apply_brightness_contrast(brightness=brightness, contrast=contrast)
+        self.view.update_images(*self.model.get_display_images())
+        self.view.update_history(self.model.history)
+        self.view.update_histograms(self.hist_model.compute_histograms(self.model.processed), None)
+
+    def equalize_histogram(self):
+        self.model.equalize_histogram()
+        self.view.update_images(*self.model.get_display_images())
+        self.view.update_history(self.model.history)
+        self.view.update_histograms(self.hist_model.compute_histograms(self.model.processed), None)
+
+    # ---------- Thresholding ----------
+    def apply_global_threshold(self, thresh):
+        self.model.global_threshold(thresh)
+        self.view.update_images(*self.model.get_display_images())
+        self.view.update_history(self.model.history)
+        self.view.update_histograms(self.hist_model.compute_histograms(self.model.processed), None)
+
+    def apply_otsu(self):
+        self.model.otsu_threshold()
+        self.view.update_images(*self.model.get_display_images())
+        self.view.update_history(self.model.history)
+        self.view.update_histograms(self.hist_model.compute_histograms(self.model.processed), None)
+
+    def apply_adaptive(self, method, block_size, c):
+        self.model.adaptive_threshold(method=method, block_size=block_size, c=c)
+        self.view.update_images(*self.model.get_display_images())
+        self.view.update_history(self.model.history)
+        self.view.update_histograms(self.hist_model.compute_histograms(self.model.processed), None)
+
+    def apply_multilevel_quantize(self, levels):
+        self.model.multilevel_quantize(levels)
+        self.view.update_images(*self.model.get_display_images())
+        self.view.update_history(self.model.history)
+        self.view.update_histograms(self.hist_model.compute_histograms(self.model.processed), None)
+
+    # ---------- Cores ----------
+    def convert_color(self, to_space):
+        # usa o módulo de cor do model para converter a imagem processada
+        self.model.convert_color_space(to_space)
+        self.view.update_images(*self.model.get_display_images())
+        self.view.update_history(self.model.history)
+        self.view.update_histograms(self.hist_model.compute_histograms(self.model.processed), None)
